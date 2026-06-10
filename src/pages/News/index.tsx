@@ -1,6 +1,29 @@
 import { useEffect, useState } from "react";
-import { Table, Button, Input, Modal, Typography, message, Select } from "antd";
+import {
+  Table,
+  Button,
+  Input,
+  Modal,
+  Typography,
+  message,
+  Select,
+} from "antd";
 import type { ColumnsType } from "antd/es/table";
+
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+} from "recharts";
+
+import * as XLSX from "xlsx";
+import { saveAs } from "file-saver";
 
 const { Title } = Typography;
 
@@ -12,15 +35,11 @@ interface News {
   id: number;
   title: string;
   body?: string;
+  slug?: string;
   status?: string;
 }
 
 const getToken = () => localStorage.getItem("access");
-
-const authHeaders = () => {
-  const token = getToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-};
 
 export default function NewsPage() {
   const [news, setNews] = useState<News[]>([]);
@@ -28,7 +47,7 @@ export default function NewsPage() {
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const [status, setStatus] = useState("draft");
+  const [status, setStatus] = useState("PB");
 
   const [search, setSearch] = useState("");
 
@@ -55,48 +74,45 @@ export default function NewsPage() {
   const resetForm = () => {
     setTitle("");
     setBody("");
-    setStatus("draft");
+    setStatus("PB");
   };
+
+  // 💾 SAVE
   const handleSave = async () => {
     if (!title.trim()) return;
 
+    const token = getToken();
+
     const payload = {
-    title,
-    body,
-    slug: title.toLowerCase().replace(/\s+/g, "-"),
-    status: "PB", 
+      title,
+      body,
+      slug: title.toLowerCase().replace(/\s+/g, "-"),
+      status,
     };
 
     try {
       if (editing) {
-        const res = await fetch(
-          `${API_PUBS}${editing.id}/edit/`,
-          {
-            method: "PUT",
-            headers: {
-              "Content-Type": "application/json",
-              ...authHeaders(),
-            },
-            body: JSON.stringify(payload),
-          }
-        );
-
-        if (!res.ok) throw new Error();
-
-        message.success("Новость обновлена");
-      } else {
-        const res = await fetch(API_CREATE, {
-          method: "POST",
+        await fetch(`${API_PUBS}${editing.id}/edit/`, {
+          method: "PUT",
           headers: {
             "Content-Type": "application/json",
-            ...authHeaders(),
+            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify(payload),
         });
 
-        if (!res.ok) throw new Error();
+        message.success("Обновлено");
+      } else {
+        await fetch(API_CREATE, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payload),
+        });
 
-        message.success("Новость добавлена");
+        message.success("Добавлено");
       }
 
       setIsModalOpen(false);
@@ -105,20 +121,21 @@ export default function NewsPage() {
       fetchNews();
     } catch (e) {
       console.log(e);
-      message.error("Ошибка сохранения (проверь JWT / поля)");
+      message.error("Ошибка сохранения");
     }
   };
 
+  // ❌ DELETE
   const handleDelete = async (id: number) => {
+    const token = getToken();
+
     try {
-      const res = await fetch(`${API_PUBS}${id}/delete/`, {
+      await fetch(`${API_PUBS}${id}/delete/`, {
         method: "DELETE",
         headers: {
-          ...authHeaders(),
+          Authorization: `Bearer ${token}`,
         },
       });
-
-      if (!res.ok) throw new Error();
 
       message.success("Удалено");
       fetchNews();
@@ -128,10 +145,12 @@ export default function NewsPage() {
     }
   };
 
+  // ✏️ EDIT
   const handleEdit = (item: News) => {
     setEditing(item);
     setTitle(item.title);
     setBody(item.body || "");
+    setStatus(item.status || "PB");
     setIsModalOpen(true);
   };
 
@@ -139,20 +158,59 @@ export default function NewsPage() {
     i.title.toLowerCase().includes(search.toLowerCase())
   );
 
+  const chartData = [
+    {
+      name: "Published",
+      value: news.filter((n) => n.status === "PB").length,
+    },
+    {
+      name: "Draft",
+      value: news.filter((n) => n.status === "DF").length,
+    },
+  ];
+
+  const COLORS = ["#1677ff", "#ff4d4f"];
+
+  // 📥 EXPORT EXCEL
+  const exportToExcel = () => {
+    const dataToExport = filteredNews.map((item) => ({
+      ID: item.id,
+      Title: item.title,
+      Status: item.status,
+      Slug: item.slug,
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(dataToExport);
+    const wb = XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(wb, ws, "News");
+
+    const buffer = XLSX.write(wb, {
+      bookType: "xlsx",
+      type: "array",
+    });
+
+    const file = new Blob([buffer], {
+      type: "application/octet-stream",
+    });
+
+    saveAs(file, "news.xlsx");
+  };
+
   const columns: ColumnsType<News> = [
     { title: "ID", dataIndex: "id", width: 80 },
-    { title: "Заголовок", dataIndex: "title" },
-    { title: "Статус", dataIndex: "status" },
+    { title: "Title", dataIndex: "title" },
+    { title: "Status", dataIndex: "status" },
     {
-      title: "Действия",
+      title: "Actions",
       width: 200,
       render: (_, record) => (
         <>
           <Button onClick={() => handleEdit(record)} style={{ marginRight: 8 }}>
-            Редактировать
+            Edit
           </Button>
           <Button danger onClick={() => handleDelete(record.id)}>
-            Удалить
+            Delete
           </Button>
         </>
       ),
@@ -161,30 +219,26 @@ export default function NewsPage() {
 
   return (
     <div style={{ padding: 20 }}>
-      <Title level={2}>Новости</Title>
+      <Title level={2}>News Dashboard</Title>
 
       <Input
-        placeholder="Поиск..."
+        placeholder="Search..."
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         style={{ width: 300, marginBottom: 10 }}
       />
 
-      <br />
+      <div style={{ marginBottom: 10 }}>
+        <Button type="primary" onClick={() => setIsModalOpen(true)}>
+          Add News
+        </Button>
 
-      <Button
-        type="primary"
-        onClick={() => {
-          setEditing(null);
-          resetForm();
-          setIsModalOpen(true);
-        }}
-      >
-        Добавить новость
-      </Button>
+        <Button onClick={exportToExcel} style={{ marginLeft: 10 }}>
+          Export Excel
+        </Button>
+      </div>
 
       <Table
-        style={{ marginTop: 20 }}
         rowKey="id"
         columns={columns}
         dataSource={filteredNews}
@@ -192,21 +246,46 @@ export default function NewsPage() {
         pagination={false}
       />
 
+      <div style={{ width: "100%", height: 300, marginTop: 40 }}>
+        <ResponsiveContainer>
+          <BarChart data={chartData}>
+            <XAxis dataKey="name" />
+            <YAxis />
+            <Tooltip />
+            <Bar dataKey="value" fill="#1677ff" />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      <div style={{ width: "100%", height: 300 }}>
+        <ResponsiveContainer>
+          <PieChart>
+            <Pie data={chartData} dataKey="value" label>
+              {chartData.map((_, index) => (
+                <Cell key={index} fill={COLORS[index]} />
+              ))}
+            </Pie>
+            <Tooltip />
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* MODAL */}
       <Modal
         open={isModalOpen}
         onCancel={() => setIsModalOpen(false)}
         onOk={handleSave}
-        okText="Сохранить"
+        okText="Save"
       >
         <Input
-          placeholder="Заголовок"
+          placeholder="Title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           style={{ marginBottom: 10 }}
         />
 
         <Input.TextArea
-          placeholder="Текст"
+          placeholder="Body"
           value={body}
           onChange={(e) => setBody(e.target.value)}
           rows={4}
@@ -217,8 +296,8 @@ export default function NewsPage() {
           onChange={setStatus}
           style={{ width: "100%", marginTop: 10 }}
           options={[
-            { value: "draft", label: "Черновик" },
-            { value: "published", label: "Опубликовано" },
+            { value: "PB", label: "Published" },
+            { value: "DF", label: "Draft" },
           ]}
         />
       </Modal>
