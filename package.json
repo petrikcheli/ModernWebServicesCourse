@@ -9,8 +9,10 @@
     "start": "npm run dev"
   },
   "dependencies": {
+    "@umijs/max": "^4.6.61",
     "antd": "^6.3.7",
-    "umi": "^4.6.53"
+    "umi": "^4.6.53",
+    "umi-request": "^1.4.0"
   },
   "devDependencies": {
     "@types/react": "^18.0.33",
